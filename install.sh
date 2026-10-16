@@ -4,6 +4,12 @@
 # `sh install.sh --system` navíc přidá odkaz do /usr/local/bin, aby šlo `sudo lafe-backup`.
 set -eu
 
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+    echo "chyba: nespouštějte přes sudo, program by skončil v /root/.local/bin." >&2
+    echo "Použijte: sh install.sh --system   (sudo si vyžádá sám jen pro odkaz do /usr/local/bin)" >&2
+    exit 1
+fi
+
 cd "$(dirname "$0")"
 bin_dir="$HOME/.local/bin"
 # Mimo repo: na takovém disku by build skripty závislostí nešly spustit.
