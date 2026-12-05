@@ -1,5 +1,17 @@
 # lafe-backup
 
+<p align="center">
+  <a href="https://backuplin.laferrari.eu"><img src="docs/hero.png" alt="lafe-backup – packs the folders you choose into one archive on a network drive, every night" width="100%"></a>
+</p>
+
+<p align="center">
+  <a href="https://backuplin.laferrari.eu"><img alt="Website" src="https://img.shields.io/badge/website-backuplin.laferrari.eu-F0C02F?style=for-the-badge&labelColor=13303A"></a>
+  <a href="https://www.rust-lang.org"><img alt="Written in Rust" src="https://img.shields.io/badge/Rust-written_in-E8ECE4?style=for-the-badge&logo=rust&logoColor=13303A&labelColor=E8ECE4&color=13303A"></a>
+  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-13303A?style=for-the-badge&logo=linux&logoColor=white">
+  <img alt="Scheduled by systemd" src="https://img.shields.io/badge/scheduled_by-systemd-13303A?style=for-the-badge">
+  <a href="https://github.com/doktorlafe/lafe-backup/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/doktorlafe/lafe-backup?style=for-the-badge&color=13303A"></a>
+</p>
+
 A small backup tool written in Rust. It packs the selected folders and files
 into a single timestamped `.tar.gz` archive in a destination folder (typically
 on a mounted network drive) and prunes old archives as it goes.
