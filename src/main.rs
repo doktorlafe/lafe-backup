@@ -9,9 +9,62 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
+/// English unless Czech is asked for: `LAFE_BACKUP_LANG=cs`, or a Czech locale
+/// in `LC_ALL` / `LC_MESSAGES` / `LANG` (first one set wins, as in gettext).
+fn czech() -> bool {
+    static CZECH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CZECH.get_or_init(|| {
+        if let Some(lang) = env::var_os("LAFE_BACKUP_LANG").filter(|v| !v.is_empty()) {
+            return lang.to_string_lossy().starts_with("cs");
+        }
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|k| env::var(k).ok().filter(|v| !v.is_empty()))
+            .is_some_and(|v| v.starts_with("cs"))
+    })
+}
+
+/// `tr!("English", "Česky")` – a `&'static str` in the active language.
+macro_rules! tr {
+    ($en:expr, $cs:expr) => {
+        if $crate::czech() { $cs } else { $en }
+    };
+}
+
+/// `trf!("English {x}", "Česky {x}", args...)` – `format!` in the active language.
+macro_rules! trf {
+    ($en:literal, $cs:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::czech() { format!($cs $(, $arg)*) } else { format!($en $(, $arg)*) }
+    };
+}
+
 mod tui;
 
-const USAGE: &str = "\
+const USAGE_EN: &str = "\
+lafe-backup - packs the configured folders into a .tar.gz in the destination folder and prunes old backups
+
+Usage:
+  lafe-backup                      interactive setup in the terminal
+  lafe-backup add <path>...        add folders/files to back up
+  lafe-backup remove <path>...     stop backing them up
+  lafe-backup dest <folder>        set where archives are stored
+  lafe-backup exclude <name>...    skip files/folders with this name
+  lafe-backup unexclude <name>...  stop skipping them
+  lafe-backup keep <n>             how many recent archives to keep (0 = never delete)
+  lafe-backup name <name>          archive prefix -> <name>-YYYYMMDD-HHMMSS.tar.gz
+  lafe-backup schedule <when>      how often to back up: daily 03:00, 6h, 5m, 30s, hourly,
+                                   Mon 02:30, weekly, off (or any systemd OnCalendar)
+  lafe-backup show | list          print the current settings
+  lafe-backup run [--dry-run]      run a backup (--dry-run only lists what would be backed up)
+
+Settings live in ~/.config/lafe-backup/config, or /etc/lafe-backup/config once it
+exists (LAFE_BACKUP_CONFIG picks another path).
+System folders: `sudo lafe-backup ...` uses the same settings, and schedule then
+enables a system timer so backups run as root.
+Symlinks are stored as symlinks (not followed).
+The interface is in English; set LAFE_BACKUP_LANG=cs (or a Czech locale) for Czech.";
+
+const USAGE_CS: &str = "\
 lafe-backup - zabalí nastavené složky do .tar.gz v cílové složce a smaže staré zálohy
 
 Použití:
@@ -51,7 +104,8 @@ fn is_our_unit(path: &Path) -> bool {
 
 fn ensure_ours(path: &Path) -> Result<(), String> {
     if path.exists() && !is_our_unit(path) {
-        return Err(format!(
+        return Err(trf!(
+            "{} already exists and was not created by lafe-backup; not overwriting it",
             "{} už existuje a nepatří lafe-backup, nepřepisuji ho",
             path.display()
         ));
@@ -99,14 +153,18 @@ impl Stats {
     fn report_denied(&self) {
         report_group(
             &self.denied,
-            "kvůli chybějícím právům",
-            (!is_root()).then_some(
-                "pro jejich zálohu spusť přes sudo, nebo je vyřaď: lafe-backup exclude <název>",
-            ),
+            tr!("for lack of permissions", "kvůli chybějícím právům"),
+            (!is_root()).then_some(tr!(
+                "run through sudo to include them, or skip them: lafe-backup exclude <name>",
+                "pro jejich zálohu spusť přes sudo, nebo je vyřaď: lafe-backup exclude <název>"
+            )),
         );
         report_group(
             &self.special,
-            "– sockety, roury a zařízení (do archivu se neukládají)",
+            tr!(
+                "– sockets, pipes and devices (not stored in archives)",
+                "– sockety, roury a zařízení (do archivu se neukládají)"
+            ),
             None,
         );
     }
@@ -121,7 +179,7 @@ fn report_group(
         return;
     }
     let total: u64 = group.values().sum();
-    eprintln!("varování: {total} položek přeskočeno {what}:");
+    eprintln!("{}", trf!("warning: {total} items skipped {what}:", "varování: {total} položek přeskočeno {what}:"));
     for (dir, n) in group {
         eprintln!("  {} ({n})", dir.display());
     }
@@ -170,7 +228,7 @@ fn config_home() -> Result<PathBuf, String> {
     if let Some(inv) = invoker() {
         return Ok(inv.home.join(".config"));
     }
-    Ok(PathBuf::from(env::var_os("HOME").ok_or("není nastaveno HOME")?).join(".config"))
+    Ok(PathBuf::from(env::var_os("HOME").ok_or(tr!("HOME is not set", "není nastaveno HOME"))?).join(".config"))
 }
 
 /// Config shared by everyone once it exists. Only root may change it, which is
@@ -194,7 +252,7 @@ fn system_config() -> Result<PathBuf, String> {
     let current = config_path()?;
     if current != target {
         let text = fs::read_to_string(&current)
-            .map_err(|e| format!("nelze číst {}: {e}", current.display()))?;
+            .map_err(|e| trf!("cannot read {}: {e}", "nelze číst {}: {e}", current.display()))?;
         let dir = target.parent().unwrap_or(Path::new("/"));
         let write = || -> io::Result<()> {
             fs::create_dir_all(dir)?;
@@ -203,19 +261,19 @@ fn system_config() -> Result<PathBuf, String> {
             chown(target, Some(0), Some(0))?;
             fs::set_permissions(target, fs::Permissions::from_mode(0o644))
         };
-        write().map_err(|e| format!("nelze zapsat {SYSTEM_CONFIG}: {e}"))?;
-        println!("nastavení zkopírováno do {SYSTEM_CONFIG} (dál se mění přes sudo)");
+        write().map_err(|e| trf!("cannot write {SYSTEM_CONFIG}: {e}", "nelze zapsat {SYSTEM_CONFIG}: {e}"))?;
+        println!("{}", trf!("settings copied to {SYSTEM_CONFIG} (change them with sudo from now on)", "nastavení zkopírováno do {SYSTEM_CONFIG} (dál se mění přes sudo)"));
     }
     Ok(target.to_path_buf())
 }
 
 fn parse_keep(v: &str) -> Result<usize, String> {
-    v.parse().map_err(|_| format!("neplatný počet archivů: {v}"))
+    v.parse().map_err(|_| trf!("invalid number of archives: {v}", "neplatný počet archivů: {v}"))
 }
 
 fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.contains(['/', '\n']) {
-        return Err(format!("neplatné jméno: {name:?}"));
+        return Err(trf!("invalid name: {name:?}", "neplatné jméno: {name:?}"));
     }
     Ok(())
 }
@@ -226,14 +284,14 @@ fn load_config(path: &Path) -> Result<Config, String> {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(cfg),
-        Err(e) => return Err(format!("nelze číst {}: {e}", path.display())),
+        Err(e) => return Err(trf!("cannot read {}: {e}", "nelze číst {}: {e}", path.display())),
     };
     for (i, line) in text.lines().enumerate() {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
         let bad = |why: &str| format!("{}:{}: {why}", path.display(), i + 1);
-        let (key, value) = line.split_once('=').ok_or_else(|| bad("chybí '='"))?;
+        let (key, value) = line.split_once('=').ok_or_else(|| bad(tr!("missing '='", "chybí '='")))?;
         match key {
             "source" => cfg.sources.push(PathBuf::from(value)),
             "dest" => cfg.dest = Some(PathBuf::from(value)),
@@ -241,7 +299,7 @@ fn load_config(path: &Path) -> Result<Config, String> {
             "keep" => cfg.keep = parse_keep(value).map_err(|e| bad(&e))?,
             "exclude" => cfg.excludes.push(value.to_string()),
             "require_mount" => cfg.require_mount = Some(PathBuf::from(value)),
-            _ => return Err(bad(&format!("neznámý klíč {key:?}"))),
+            _ => return Err(bad(&trf!("unknown key {key:?}", "neznámý klíč {key:?}"))),
         }
     }
     check_name(&cfg.name)?;
@@ -281,19 +339,19 @@ fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
     };
     write().map_err(|e| {
         let hint = match path.starts_with("/etc") && !is_root() {
-            true => " (nastavení v /etc se mění přes sudo)",
+            true => tr!(" (settings in /etc are changed with sudo)", " (nastavení v /etc se mění přes sudo)"),
             false => "",
         };
-        format!("nelze zapsat {}: {e}{hint}", path.display())
+        trf!("cannot write {}: {e}{hint}", "nelze zapsat {}: {e}{hint}", path.display())
     })
 }
 
 /// Absolute path without `.` components or a trailing slash; symlinks are kept.
 fn absolute(arg: &str) -> Result<PathBuf, String> {
     if arg.contains('\n') {
-        return Err(format!("cesta nesmí obsahovat nový řádek: {arg:?}"));
+        return Err(trf!("a path must not contain a newline: {arg:?}", "cesta nesmí obsahovat nový řádek: {arg:?}"));
     }
-    let abs = std::path::absolute(arg).map_err(|e| format!("neplatná cesta {arg:?}: {e}"))?;
+    let abs = std::path::absolute(arg).map_err(|e| trf!("invalid path {arg:?}: {e}", "neplatná cesta {arg:?}: {e}"))?;
     Ok(abs.components().collect())
 }
 
@@ -379,7 +437,7 @@ impl<W: Write> Walker<'_, W> {
     }
 
     fn skip(&mut self, path: &Path, why: &dyn std::fmt::Display) {
-        eprintln!("varování: přeskakuji {}: {why}", path.display());
+        eprintln!("{}", trf!("warning: skipping {}: {why}", "varování: přeskakuji {}: {why}", path.display()));
         self.stats.skipped += 1;
     }
 
@@ -496,7 +554,7 @@ fn remove_stale_partials(cfg: &Config, dest: &Path) {
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age.as_secs() > 86_400);
         if ours && old && fs::remove_file(&path).is_ok() {
-            println!("smazán nedokončený soubor {}", path.display());
+            println!("{}", trf!("deleted unfinished file {}", "smazán nedokončený soubor {}", path.display()));
         }
     }
 }
@@ -509,7 +567,7 @@ fn prune(cfg: &Config, dest: &Path) -> io::Result<()> {
     let excess = archives.len().saturating_sub(cfg.keep);
     for old in &archives[..excess] {
         fs::remove_file(old)?;
-        println!("smazána stará záloha {}", old.display());
+        println!("{}", trf!("deleted old backup {}", "smazána stará záloha {}", old.display()));
     }
     Ok(())
 }
@@ -532,11 +590,12 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
         .args(scope)
         .args(args)
         .output()
-        .map_err(|e| format!("nelze spustit systemctl: {e}"))?;
+        .map_err(|e| trf!("cannot run systemctl: {e}", "nelze spustit systemctl: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
-    Err(format!(
+    Err(trf!(
+        "systemctl {} failed: {}",
         "systemctl {} selhalo: {}",
         args.join(" "),
         String::from_utf8_lossy(&out.stderr).trim()
@@ -547,25 +606,25 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
 /// Anything else (`hourly`, `Mon 02:30`, `*-*-01 04:00`) already is one.
 fn calendar_expr(input: &str) -> Result<String, String> {
     if input.contains('\n') {
-        return Err("četnost nesmí obsahovat nový řádek".into());
+        return Err(tr!("the schedule must not contain a newline", "četnost nesmí obsahovat nový řádek").into());
     }
     let count = |unit: &str| input.strip_suffix(unit).and_then(|n| n.parse::<u32>().ok());
     if let Some(n) = count("s") {
         return match n {
             1..=59 => Ok(format!("*:*:0/{n}")),
-            _ => Err("interval v sekundách musí být 1s až 59s (jinak 1m)".into()),
+            _ => Err(tr!("an interval in seconds must be 1s to 59s (otherwise 1m)", "interval v sekundách musí být 1s až 59s (jinak 1m)").into()),
         };
     }
     if let Some(n) = count("min").or_else(|| count("m")) {
         return match n {
             1..=59 => Ok(format!("*:0/{n}:00")),
-            _ => Err("interval v minutách musí být 1m až 59m (jinak hourly)".into()),
+            _ => Err(tr!("an interval in minutes must be 1m to 59m (otherwise hourly)", "interval v minutách musí být 1m až 59m (jinak hourly)").into()),
         };
     }
     if let Some(n) = input.strip_suffix('h').and_then(|n| n.parse::<u32>().ok()) {
         return match n {
             1..=23 => Ok(format!("0/{n}:00:00")),
-            _ => Err("interval v hodinách musí být 1h až 23h (jinak daily)".into()),
+            _ => Err(tr!("an interval in hours must be 1h to 23h (otherwise daily)", "interval v hodinách musí být 1h až 23h (jinak daily)").into()),
         };
     }
     Ok(match input.strip_prefix("daily ") {
@@ -579,9 +638,9 @@ fn next_elapse(expr: &str) -> Result<String, String> {
     let out = Command::new("systemd-analyze")
         .args(["calendar", expr])
         .output()
-        .map_err(|e| format!("nelze spustit systemd-analyze: {e}"))?;
+        .map_err(|e| trf!("cannot run systemd-analyze: {e}", "nelze spustit systemd-analyze: {e}"))?;
     if !out.status.success() {
-        return Err(format!("neplatná četnost: {expr:?}"));
+        return Err(trf!("invalid schedule: {expr:?}", "neplatná četnost: {expr:?}"));
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -593,13 +652,13 @@ fn next_elapse(expr: &str) -> Result<String, String> {
 /// The schedule lives in the systemd user timer, which is generated here.
 fn set_schedule(input: &str) -> Result<String, String> {
     if !is_root() && system_timer() {
-        return Err("zálohy spouští systémový timer: použijte sudo lafe-backup schedule".into());
+        return Err(tr!("backups are run by the system timer: use sudo lafe-backup schedule", "zálohy spouští systémový timer: použijte sudo lafe-backup schedule").into());
     }
     let dir = unit_dir()?;
     let timer = dir.join(TIMER);
     ensure_ours(&timer)?;
     ensure_ours(&dir.join(SERVICE))?;
-    let io_err = |p: &Path, e: io::Error| format!("nelze zapsat {}: {e}", p.display());
+    let io_err = |p: &Path, e: io::Error| trf!("cannot write {}: {e}", "nelze zapsat {}: {e}", p.display());
 
     // Older versions used `lafe-backup.{service,timer}`; drop those units so
     // backups do not run twice. Units of other tools with that name stay.
@@ -621,9 +680,10 @@ fn set_schedule(input: &str) -> Result<String, String> {
             let out = Command::new("systemctl")
                 .args(["--user", "-M", &machine, "disable", "--now", TIMER])
                 .output()
-                .map_err(|e| format!("nelze spustit systemctl: {e}"))?;
+                .map_err(|e| trf!("cannot run systemctl: {e}", "nelze spustit systemctl: {e}"))?;
             if !out.status.success() {
-                return Err(format!(
+                return Err(trf!(
+                    "cannot disable the timer of user {}: {}",
                     "nelze vypnout timer uživatele {}: {}",
                     inv.name,
                     String::from_utf8_lossy(&out.stderr).trim()
@@ -639,7 +699,7 @@ fn set_schedule(input: &str) -> Result<String, String> {
             fs::remove_file(&timer).map_err(|e| io_err(&timer, e))?;
             systemctl(&["daemon-reload"])?;
         }
-        return Ok("automatické zálohy vypnuty".into());
+        return Ok(tr!("automatic backups turned off", "automatické zálohy vypnuty").into());
     }
 
     let expr = calendar_expr(input)?;
@@ -648,14 +708,15 @@ fn set_schedule(input: &str) -> Result<String, String> {
     let service = dir.join(SERVICE);
     // Rewritten every time so the unit follows the binary that scheduled it.
     {
-        let exe = env::current_exe().map_err(|e| format!("nelze zjistit cestu k programu: {e}"))?;
+        let exe = env::current_exe().map_err(|e| trf!("cannot find the path of this program: {e}", "nelze zjistit cestu k programu: {e}"))?;
         // A root timer must not run a binary that a normal user can replace.
         if is_root() {
             let writable_by_others = exe.ancestors().any(|p| {
                 fs::metadata(p).map_or(true, |m| m.uid() != 0 || m.mode() & 0o022 != 0)
             });
             if writable_by_others {
-                return Err(format!(
+                return Err(trf!(
+                    "{} is not owned by root; install a copy with 'sh install.sh --system'",
                     "{} nepatří rootovi; nainstalujte kopii přes 'sh install.sh --system'",
                     exe.display()
                 ));
@@ -667,7 +728,7 @@ fn set_schedule(input: &str) -> Result<String, String> {
             false => String::new(),
         };
         let unit = format!(
-            "[Unit]\nDescription=Záloha lafe-backup (nastavení: lafe-backup show)\n\n\
+            "[Unit]\nDescription=lafe-backup archive (settings: lafe-backup show)\n\n\
              [Service]\nType=oneshot\nNice=10\n{config}ExecStart=\"{}\" run\n",
             exe.display()
         );
@@ -680,7 +741,7 @@ fn set_schedule(input: &str) -> Result<String, String> {
         "RandomizedDelaySec=10min"
     };
     let unit = format!(
-        "[Unit]\nDescription=Automatická záloha lafe-backup\n\n\
+        "[Unit]\nDescription=Automatic lafe-backup archive\n\n\
          [Timer]\nOnCalendar={expr}\n{timing}\nPersistent=true\n\n\
          [Install]\nWantedBy=timers.target\n"
     );
@@ -688,7 +749,7 @@ fn set_schedule(input: &str) -> Result<String, String> {
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", TIMER])?;
     systemctl(&["restart", TIMER])?;
-    Ok(format!("četnost: {expr} (další běh {next})"))
+    Ok(trf!("schedule: {expr} (next run {next})", "četnost: {expr} (další běh {next})"))
 }
 
 /// The calendar expression of the installed timer, if there is one.
@@ -713,44 +774,44 @@ fn invoker_schedule() -> Option<(String, String)> {
 
 fn schedule_summary() -> String {
     if let Some((expr, user)) = invoker_schedule() {
-        return format!("{expr} (timer uživatele {user}, běží bez práv roota)");
+        return trf!("{expr} (timer of user {user}, runs without root)", "{expr} (timer uživatele {user}, běží bez práv roota)");
     }
     match current_schedule() {
-        None => "vypnuto".into(),
+        None => tr!("off", "vypnuto").into(),
         Some(expr) if systemctl(&["is-enabled", "--quiet", TIMER]).is_ok() => expr,
-        Some(expr) => format!("{expr} (timer není zapnutý!)"),
+        Some(expr) => trf!("{expr} (timer is not enabled!)", "{expr} (timer není zapnutý!)"),
     }
 }
 
 fn show(path: &Path, cfg: &Config) {
-    println!("Nastavení:  {}", path.display());
-    match &cfg.dest {
-        Some(dest) => println!("Cíl:        {}", dest.display()),
-        None => println!("Cíl:        (nenastaveno)"),
-    }
+    let label = |en: &str, cs: &str| format!("{:<14}", format!("{}:", tr!(en, cs)));
+    println!("{}{}", label("Settings", "Nastavení"), path.display());
+    let dest = cfg.dest.as_ref().map_or_else(
+        || tr!("(not set)", "(nenastaveno)").to_string(),
+        |d| d.display().to_string(),
+    );
+    println!("{}{dest}", label("Destination", "Cíl"));
     if let Some(mp) = &cfg.require_mount {
-        println!("Mount:      {}", mp.display());
+        println!("{}{}", label("Mount", "Mount"), mp.display());
     }
-    println!("Jméno:      {}", cfg.name);
-    match cfg.keep {
-        0 => println!("Ponechat:   vše"),
-        n => println!("Ponechat:   posledních {n}"),
-    }
-    println!("Četnost:    {}", schedule_summary());
+    println!("{}{}", label("Name", "Jméno"), cfg.name);
+    let keep = match cfg.keep {
+        0 => tr!("all", "vše").to_string(),
+        n => trf!("last {n}", "posledních {n}"),
+    };
+    println!("{}{keep}", label("Keep", "Ponechat"));
+    println!("{}{}", label("Schedule", "Četnost"), schedule_summary());
     if !cfg.excludes.is_empty() {
-        println!("Vynechat:   {}", cfg.excludes.join(", "));
+        println!("{}{}", label("Exclude", "Vynechat"), cfg.excludes.join(", "));
     }
-    println!("Zdroje:");
+    println!("{}", tr!("Sources:", "Zdroje:"));
     for src in &cfg.sources {
         let missing = fs::symlink_metadata(src).is_err();
-        println!(
-            "  {}{}",
-            src.display(),
-            if missing { "  (neexistuje!)" } else { "" }
-        );
+        let note = if missing { tr!("  (does not exist!)", "  (neexistuje!)") } else { "" };
+        println!("  {}{note}", src.display());
     }
     if cfg.sources.is_empty() {
-        println!("  (žádné)");
+        println!("  {}", tr!("(none)", "(žádné)"));
     }
 }
 
@@ -758,16 +819,16 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
     let dest = cfg
         .dest
         .as_deref()
-        .ok_or("není nastaven cíl (lafe-backup dest <složka>)")?;
+        .ok_or(tr!("no destination set (lafe-backup dest <folder>)", "není nastaven cíl (lafe-backup dest <složka>)"))?;
     if cfg.sources.is_empty() {
-        return Err("není co zálohovat (lafe-backup add <cesta>)".into());
+        return Err(tr!("nothing to back up (lafe-backup add <path>)", "není co zálohovat (lafe-backup add <cesta>)").into());
     }
 
     if let Some(mp) = &cfg.require_mount {
         match is_mountpoint(mp) {
             Ok(true) => {}
-            Ok(false) => return Err(format!("{} není připojeno", mp.display())),
-            Err(e) => return Err(format!("nelze ověřit připojení {}: {e}", mp.display())),
+            Ok(false) => return Err(trf!("{} is not mounted", "{} není připojeno", mp.display())),
+            Err(e) => return Err(trf!("cannot check whether {} is mounted: {e}", "nelze ověřit připojení {}: {e}", mp.display())),
         }
     }
 
@@ -784,15 +845,19 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
         let s = walker.stats;
         s.report_denied();
         println!(
-            "dry-run: {} položek, {}, přeskočeno {}",
-            s.files,
-            human(s.bytes),
-            s.skipped
+            "{}",
+            trf!(
+                "dry run: {} items, {}, {} skipped",
+                "dry-run: {} položek, {}, přeskočeno {}",
+                s.files,
+                human(s.bytes),
+                s.skipped
+            )
         );
         return Ok(());
     }
 
-    fs::create_dir_all(dest).map_err(|e| format!("nelze vytvořit {}: {e}", dest.display()))?;
+    fs::create_dir_all(dest).map_err(|e| trf!("cannot create {}: {e}", "nelze vytvořit {}: {e}", dest.display()))?;
     remove_stale_partials(cfg, dest);
     let file_name = format!("{}-{}.tar.gz", cfg.name, timestamp(SystemTime::now()));
     let final_path = dest.join(&file_name);
@@ -821,25 +886,29 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
 
     let stats = write().map_err(|e| {
         let _ = fs::remove_file(&partial_path);
-        format!("zápis {} selhal: {e}", final_path.display())
+        trf!("writing {} failed: {e}", "zápis {} selhal: {e}", final_path.display())
     })?;
     if stats.files == 0 {
         let _ = fs::remove_file(&final_path);
-        return Err("nic nebylo zazálohováno (žádný zdroj není čitelný)".into());
+        return Err(tr!("nothing was backed up (no source is readable)", "nic nebylo zazálohováno (žádný zdroj není čitelný)").into());
     }
 
     stats.report_denied();
     let size = fs::metadata(&final_path).map_or(0, |m| m.len());
     println!(
-        "hotovo: {} ({} položek, {} -> {}, přeskočeno {})",
-        final_path.display(),
-        stats.files,
-        human(stats.bytes),
-        human(size),
-        stats.skipped
+        "{}",
+        trf!(
+            "done: {} ({} items, {} -> {}, {} skipped)",
+            "hotovo: {} ({} položek, {} -> {}, přeskočeno {})",
+            final_path.display(),
+            stats.files,
+            human(stats.bytes),
+            human(size),
+            stats.skipped
+        )
     );
 
-    prune(cfg, dest).map_err(|e| format!("mazání starých záloh selhalo: {e}"))
+    prune(cfg, dest).map_err(|e| trf!("deleting old backups failed: {e}", "mazání starých záloh selhalo: {e}"))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -849,22 +918,22 @@ fn run(args: &[String]) -> Result<(), String> {
             let cfg = load_config(&path)?;
             return tui::run(path, cfg);
         }
-        println!("{USAGE}");
+        println!("{}", tr!(USAGE_EN, USAGE_CS));
         return Ok(());
     };
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
-        println!("{USAGE}");
+        println!("{}", tr!(USAGE_EN, USAGE_CS));
         return Ok(());
     }
     let path = config_path()?;
     let mut cfg = load_config(&path)?;
     let need_args = || match rest {
-        [] => Err(format!("příkaz {cmd} vyžaduje argument")),
+        [] => Err(trf!("command {cmd} needs an argument", "příkaz {cmd} vyžaduje argument")),
         _ => Ok(rest),
     };
     let one_arg = || match rest {
         [v] => Ok(v.as_str()),
-        _ => Err(format!("příkaz {cmd} vyžaduje právě jeden argument")),
+        _ => Err(trf!("command {cmd} takes exactly one argument", "příkaz {cmd} vyžaduje právě jeden argument")),
     };
 
     match cmd.as_str() {
@@ -873,9 +942,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 let src = absolute(arg)?;
                 fs::symlink_metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?;
                 if cfg.sources.contains(&src) {
-                    println!("už je v seznamu: {}", src.display());
+                    println!("{}", trf!("already listed: {}", "už je v seznamu: {}", src.display()));
                 } else {
-                    println!("přidáno: {}", src.display());
+                    println!("{}", trf!("added: {}", "přidáno: {}", src.display()));
                     cfg.sources.push(src);
                 }
             }
@@ -886,9 +955,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 let before = cfg.sources.len();
                 cfg.sources.retain(|s| *s != src);
                 if cfg.sources.len() == before {
-                    return Err(format!("není v seznamu: {}", src.display()));
+                    return Err(trf!("not listed: {}", "není v seznamu: {}", src.display()));
                 }
-                println!("odebráno: {}", src.display());
+                println!("{}", trf!("removed: {}", "odebráno: {}", src.display()));
             }
         }
         "dest" => {
@@ -896,18 +965,22 @@ fn run(args: &[String]) -> Result<(), String> {
             cfg.require_mount = mount_of(&dest);
             match &cfg.require_mount {
                 Some(mp) => println!(
-                    "cíl: {} (záloha poběží jen s připojeným {})",
-                    dest.display(),
-                    mp.display()
+                    "{}",
+                    trf!(
+                        "destination: {} (backups run only while {} is mounted)",
+                        "cíl: {} (záloha poběží jen s připojeným {})",
+                        dest.display(),
+                        mp.display()
+                    )
                 ),
-                None => println!("cíl: {}", dest.display()),
+                None => println!("{}", trf!("destination: {}", "cíl: {}", dest.display())),
             }
             cfg.dest = Some(dest);
         }
         "exclude" => {
             for name in need_args()? {
                 if name.contains(['/', '\n']) {
-                    return Err(format!("exclude je jméno souboru, ne cesta: {name:?}"));
+                    return Err(trf!("exclude takes a file name, not a path: {name:?}", "exclude je jméno souboru, ne cesta: {name:?}"));
                 }
                 if !cfg.excludes.contains(name) {
                     cfg.excludes.push(name.clone());
@@ -937,11 +1010,11 @@ fn run(args: &[String]) -> Result<(), String> {
             let dry_run = match rest {
                 [] => false,
                 [flag] if flag == "--dry-run" => true,
-                _ => return Err("run přijímá jen volbu --dry-run".into()),
+                _ => return Err(tr!("run only accepts --dry-run", "run přijímá jen volbu --dry-run").into()),
             };
             return backup(&cfg, dry_run);
         }
-        other => return Err(format!("neznámý příkaz: {other} (viz lafe-backup --help)")),
+        other => return Err(trf!("unknown command: {other} (see lafe-backup --help)", "neznámý příkaz: {other} (viz lafe-backup --help)")),
     }
     save_config(&path, &cfg)
 }
@@ -951,7 +1024,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("{}{e}", tr!("error: ", "chyba: "));
             ExitCode::FAILURE
         }
     }

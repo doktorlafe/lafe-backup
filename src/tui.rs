@@ -52,12 +52,15 @@ enum Field {
 impl Field {
     fn prompt(self) -> &'static str {
         match self {
-            Field::Dest => "Cílová složka",
-            Field::Name => "Jméno archivu",
-            Field::Keep => "Kolik záloh ponechat (0 = vše)",
-            Field::Schedule => "Výraz (daily 03:15, 5m, 30s, Mon,Thu 02:30, *-*-01 04:00, off)",
-            Field::Source => "Cesta k zálohování",
-            Field::Exclude => "Jméno k vynechání",
+            Field::Dest => tr!("Destination folder", "Cílová složka"),
+            Field::Name => tr!("Archive name", "Jméno archivu"),
+            Field::Keep => tr!("How many backups to keep (0 = all)", "Kolik záloh ponechat (0 = vše)"),
+            Field::Schedule => tr!(
+                "Expression (daily 03:15, 5m, 30s, Mon,Thu 02:30, *-*-01 04:00, off)",
+                "Výraz (daily 03:15, 5m, 30s, Mon,Thu 02:30, *-*-01 04:00, off)"
+            ),
+            Field::Source => tr!("Path to back up", "Cesta k zálohování"),
+            Field::Exclude => tr!("Name to skip", "Jméno k vynechání"),
         }
     }
 }
@@ -146,15 +149,15 @@ impl Browser {
     }
 }
 
-/// Weekday as systemd spells it and as it reads after "týdně".
-const DAYS: [(&str, &str); 7] = [
-    ("Mon", "v pondělí"),
-    ("Tue", "v úterý"),
-    ("Wed", "ve středu"),
-    ("Thu", "ve čtvrtek"),
-    ("Fri", "v pátek"),
-    ("Sat", "v sobotu"),
-    ("Sun", "v neděli"),
+/// Weekday as systemd spells it, in English and as it reads after Czech "týdně".
+const DAYS: [(&str, &str, &str); 7] = [
+    ("Mon", "Monday", "v pondělí"),
+    ("Tue", "Tuesday", "v úterý"),
+    ("Wed", "Wednesday", "ve středu"),
+    ("Thu", "Thursday", "ve čtvrtek"),
+    ("Fri", "Friday", "v pátek"),
+    ("Sat", "Saturday", "v sobotu"),
+    ("Sun", "Sunday", "v neděli"),
 ];
 
 /// The schedules the picker can express.
@@ -184,7 +187,7 @@ impl Sched {
             return n.parse().ok().filter(|n| (1..60).contains(n)).map(Sched::Seconds);
         }
         let (day, time) = match expr.split_once(' ') {
-            Some((d, time)) => (Some(DAYS.iter().position(|(name, _)| *name == d)?), time),
+            Some((d, time)) => (Some(DAYS.iter().position(|(name, ..)| *name == d)?), time),
             None => (None, expr),
         };
         let mut parts = time.split(':');
@@ -200,6 +203,21 @@ impl Sched {
     }
 
     fn label(self) -> String {
+        if !crate::czech() {
+            let every = |n: u32, unit: &str| match n {
+                1 => format!("every {unit}"),
+                n => format!("every {n} {unit}s"),
+            };
+            return match self {
+                Sched::Seconds(n) => every(n, "second"),
+                Sched::Minutes(n) => every(n, "minute"),
+                Sched::Hours(n) => every(n, "hour"),
+                Sched::Daily { hour, minute } => format!("daily at {hour:02}:{minute:02}"),
+                Sched::Weekly { day, hour, minute } => {
+                    format!("weekly on {} at {hour:02}:{minute:02}", DAYS[day].1)
+                }
+            };
+        }
         match self {
             Sched::Seconds(1) => "každou sekundu".into(),
             Sched::Seconds(n @ 2..=4) => format!("každé {n} sekundy"),
@@ -212,7 +230,7 @@ impl Sched {
             Sched::Hours(n) => format!("každých {n} hodin"),
             Sched::Daily { hour, minute } => format!("denně v {hour:02}:{minute:02}"),
             Sched::Weekly { day, hour, minute } => {
-                format!("týdně {} v {hour:02}:{minute:02}", DAYS[day].1)
+                format!("týdně {} v {hour:02}:{minute:02}", DAYS[day].2)
             }
         }
     }
@@ -370,12 +388,13 @@ fn archive_summary(cfg: &Config) -> String {
     };
     match existing_archives(cfg, dest) {
         Ok(found) => match found.last().and_then(|p| p.file_name()) {
-            Some(last) => format!(
+            Some(last) => trf!(
+                "Backups at destination: {}, latest {}",
                 "Záloh v cíli: {}, poslední {}",
                 found.len(),
                 last.to_string_lossy()
             ),
-            None => "V cíli zatím není žádná záloha".into(),
+            None => tr!("No backups at the destination yet", "V cíli zatím není žádná záloha").into(),
         },
         Err(_) => String::new(),
     }
@@ -384,25 +403,25 @@ fn archive_summary(cfg: &Config) -> String {
 impl App {
     fn rows(&self) -> Vec<Row> {
         let mut rows = vec![
-            Row::Header("Nastavení"),
+            Row::Header(tr!("Settings", "Nastavení")),
             Row::Dest,
             Row::Name,
             Row::Keep,
             Row::Schedule,
             Row::Blank,
-            Row::Header("Co zálohovat"),
+            Row::Header(tr!("What to back up", "Co zálohovat")),
         ];
         rows.extend((0..self.cfg.sources.len()).map(Row::Source));
         rows.extend([
             Row::AddSource,
             Row::Blank,
-            Row::Header("Vynechat (podle jména)"),
+            Row::Header(tr!("Skip (by name)", "Vynechat (podle jména)")),
         ]);
         rows.extend((0..self.cfg.excludes.len()).map(Row::Exclude));
         rows.extend([
             Row::AddExclude,
             Row::Blank,
-            Row::Header("Akce"),
+            Row::Header(tr!("Actions", "Akce")),
             Row::Run,
             Row::DryRun,
         ]);
@@ -448,12 +467,13 @@ impl App {
     fn set_dest(&mut self, dest: PathBuf) {
         self.cfg.require_mount = mount_of(&dest);
         let msg = match &self.cfg.require_mount {
-            Some(mp) => format!(
+            Some(mp) => trf!(
+                "destination: {} (backups run only while {} is mounted)",
                 "cíl: {} (záloha poběží jen s připojeným {})",
                 dest.display(),
                 mp.display()
             ),
-            None => format!("cíl: {}", dest.display()),
+            None => trf!("destination: {}", "cíl: {}", dest.display()),
         };
         self.cfg.dest = Some(dest);
         self.archives = archive_summary(&self.cfg);
@@ -463,9 +483,9 @@ impl App {
     fn toggle_source(&mut self, src: PathBuf) {
         let msg = if let Some(pos) = self.cfg.sources.iter().position(|s| *s == src) {
             self.cfg.sources.remove(pos);
-            format!("odebráno: {}", src.display())
+            trf!("removed: {}", "odebráno: {}", src.display())
         } else {
-            let msg = format!("přidáno: {}", src.display());
+            let msg = trf!("added: {}", "přidáno: {}", src.display());
             self.cfg.sources.push(src);
             msg
         };
@@ -479,11 +499,11 @@ impl App {
                 check_name(value)?;
                 self.cfg.name = value.to_string();
                 self.archives = archive_summary(&self.cfg);
-                self.save("jméno uloženo");
+                self.save(tr!("name saved", "jméno uloženo"));
             }
             Field::Keep => {
                 self.cfg.keep = parse_keep(value)?;
-                self.save("uloženo");
+                self.save(tr!("saved", "uloženo"));
             }
             Field::Schedule => {
                 let msg = set_schedule(value)?;
@@ -494,18 +514,18 @@ impl App {
                 let src = absolute(&expand_tilde(value))?;
                 fs::symlink_metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?;
                 if self.cfg.sources.contains(&src) {
-                    return Err(format!("už je v seznamu: {}", src.display()));
+                    return Err(trf!("already listed: {}", "už je v seznamu: {}", src.display()));
                 }
                 self.toggle_source(src);
             }
             Field::Exclude => {
                 if value.contains('/') {
-                    return Err("vynechává se podle jména souboru, ne podle cesty".into());
+                    return Err(tr!("skipping works by file name, not by path", "vynechává se podle jména souboru, ne podle cesty").into());
                 }
                 if !self.cfg.excludes.iter().any(|e| e == value) {
                     self.cfg.excludes.push(value.to_string());
                 }
-                self.save(format!("vynechává se: {value}"));
+                self.save(trf!("skipping: {value}", "vynechává se: {value}"));
             }
         }
         Ok(())
@@ -556,7 +576,7 @@ impl App {
                 Row::Schedule => self.mode = Mode::Schedule(Picker::new()),
                 Row::AddSource => self.mode = Mode::Browse(Browser::new(false, home())),
                 Row::AddExclude => self.mode = input(Field::Exclude, String::new()),
-                Row::Source(_) | Row::Exclude(_) => self.ok("d = odebrat ze seznamu"),
+                Row::Source(_) | Row::Exclude(_) => self.ok(tr!("d = remove from the list", "d = odebrat ze seznamu")),
                 Row::Run => return Action::Backup { dry_run: false },
                 Row::DryRun => return Action::Backup { dry_run: true },
                 Row::Header(_) | Row::Blank => {}
@@ -575,12 +595,12 @@ impl App {
             KeyCode::Char('d') | KeyCode::Delete => match row {
                 Row::Source(i) => {
                     let src = self.cfg.sources.remove(i);
-                    self.save(format!("odebráno: {}", src.display()));
+                    self.save(trf!("removed: {}", "odebráno: {}", src.display()));
                     self.fix_sel();
                 }
                 Row::Exclude(i) => {
                     let name = self.cfg.excludes.remove(i);
-                    self.save(format!("už se nevynechává: {name}"));
+                    self.save(trf!("no longer skipping: {name}", "už se nevynechává: {name}"));
                     self.fix_sel();
                 }
                 _ => {}
@@ -684,18 +704,18 @@ impl App {
         let dim = Style::new().fg(Color::DarkGray);
         let items = CHOICES.iter().map(|&choice| {
             let hint = match choice {
-                Choice::Daily => "   ←→ hodina",
-                Choice::Weekly => "   ←→ hodina · Tab den",
+                Choice::Daily => tr!("   ←→ hour", "   ←→ hodina"),
+                Choice::Weekly => tr!("   ←→ hour · Tab day", "   ←→ hodina · Tab den"),
                 _ => "",
             };
             let text = match (choice, p.sched(choice)) {
                 (_, Some(sched)) => sched.label(),
-                (Choice::Custom, _) => "vlastní výraz…".into(),
-                _ => "vypnuto".into(),
+                (Choice::Custom, _) => tr!("custom expression…", "vlastní výraz…").into(),
+                _ => tr!("off", "vypnuto").into(),
             };
             Line::from(vec![Span::raw(text), Span::styled(hint, dim)])
         });
-        let title = " Jak často zálohovat ".to_string();
+        let title = tr!(" How often to back up ", " Jak často zálohovat ").to_string();
         self.render_list(f, area, items.collect(), title, p.sel);
     }
 
@@ -712,22 +732,37 @@ impl App {
             Mode::Browse(b) => {
                 self.draw_browser(f, body, b);
                 if b.for_dest {
-                    "↑↓ pohyb · Enter/→ otevřít · ← zpět · mezerník vybrat jako cíl · . skryté · e napsat cestu · Esc zrušit"
+                    tr!(
+                        "↑↓ move · Enter/→ open · ← back · Space use as destination · . hidden · e type path · Esc cancel",
+                        "↑↓ pohyb · Enter/→ otevřít · ← zpět · mezerník vybrat jako cíl · . skryté · e napsat cestu · Esc zrušit"
+                    )
                 } else {
-                    "↑↓ pohyb · Enter/→ otevřít · ← zpět · mezerník přidat/odebrat · . skryté · e napsat cestu · Esc hotovo"
+                    tr!(
+                        "↑↓ move · Enter/→ open · ← back · Space add/remove · . hidden · e type path · Esc done",
+                        "↑↓ pohyb · Enter/→ otevřít · ← zpět · mezerník přidat/odebrat · . skryté · e napsat cestu · Esc hotovo"
+                    )
                 }
             }
             Mode::Schedule(p) => {
                 self.draw_schedule(f, body, p);
-                "↑↓ pohyb · ←→ hodina · Tab den · Enter nastavit · Esc zrušit"
+                tr!(
+                    "↑↓ move · ←→ hour · Tab day · Enter set · Esc cancel",
+                    "↑↓ pohyb · ←→ hodina · Tab den · Enter nastavit · Esc zrušit"
+                )
             }
             Mode::Input { .. } => {
                 self.draw_main(f, body);
-                "Enter potvrdit · Ctrl+U smazat řádek · Esc zrušit"
+                tr!(
+                    "Enter confirm · Ctrl+U clear line · Esc cancel",
+                    "Enter potvrdit · Ctrl+U smazat řádek · Esc zrušit"
+                )
             }
             Mode::Main => {
                 self.draw_main(f, body);
-                "↑↓ pohyb · Enter upravit · e napsat cestu ručně · d odebrat · r zálohovat · q konec"
+                tr!(
+                    "↑↓ move · Enter edit · e type a path · d remove · r back up now · q quit",
+                    "↑↓ pohyb · Enter upravit · e napsat cestu ručně · d odebrat · r zálohovat · q konec"
+                )
             }
         };
 
@@ -756,7 +791,7 @@ impl App {
         let dim = Style::new().fg(Color::DarkGray);
         let field = |label: &str, value: String, note: String| {
             Line::from(vec![
-                Span::raw(format!("{label:<10}")),
+                Span::raw(format!("{label:<13}")),
                 Span::styled(value, Style::new().add_modifier(Modifier::BOLD)),
                 Span::styled(note, dim),
             ])
@@ -770,45 +805,49 @@ impl App {
             ),
             Row::Blank => Line::raw(""),
             Row::Dest => field(
-                "Cíl",
+                tr!("Destination", "Cíl"),
                 self.cfg
                     .dest
                     .as_ref()
-                    .map_or("(nenastaveno)".into(), |d| d.display().to_string()),
+                    .map_or(tr!("(not set)", "(nenastaveno)").into(), |d| d.display().to_string()),
                 self.cfg
                     .require_mount
                     .as_ref()
                     .map_or(String::new(), |mp| {
-                        format!("  jen s připojeným {}", mp.display())
+                        trf!("  only while {} is mounted", "  jen s připojeným {}", mp.display())
                     }),
             ),
             Row::Name => field(
-                "Jméno",
+                tr!("Name", "Jméno"),
                 self.cfg.name.clone(),
-                format!("  -> {}-RRRRMMDD-HHMMSS.tar.gz", self.cfg.name),
+                trf!(
+                    "  -> {}-YYYYMMDD-HHMMSS.tar.gz",
+                    "  -> {}-RRRRMMDD-HHMMSS.tar.gz",
+                    self.cfg.name
+                ),
             ),
             Row::Keep => field(
-                "Ponechat",
+                tr!("Keep", "Ponechat"),
                 match self.cfg.keep {
-                    0 => "vše".into(),
-                    n => format!("posledních {n}"),
+                    0 => tr!("all", "vše").into(),
+                    n => trf!("last {n}", "posledních {n}"),
                 },
                 String::new(),
             ),
-            Row::Schedule => field("Četnost", self.schedule.clone(), String::new()),
+            Row::Schedule => field(tr!("Schedule", "Četnost"), self.schedule.clone(), String::new()),
             Row::Source(i) => {
                 let src = &self.cfg.sources[i];
                 let mut line = vec![Span::raw(src.display().to_string())];
                 if fs::symlink_metadata(src).is_err() {
-                    line.push(Span::styled("  neexistuje!", Style::new().fg(Color::Red)));
+                    line.push(Span::styled(tr!("  does not exist!", "  neexistuje!"), Style::new().fg(Color::Red)));
                 }
                 Line::from(line)
             }
             Row::Exclude(i) => Line::raw(self.cfg.excludes[i].as_str()),
-            Row::AddSource => action("+ přidat složku nebo soubor…"),
-            Row::AddExclude => action("+ přidat jméno…"),
-            Row::Run => action("▶ Spustit zálohu teď"),
-            Row::DryRun => action("▷ Jen vypsat, co by se zálohovalo"),
+            Row::AddSource => action(tr!("+ add a folder or file…", "+ přidat složku nebo soubor…")),
+            Row::AddExclude => action(tr!("+ add a name…", "+ přidat jméno…")),
+            Row::Run => action(tr!("▶ Back up now", "▶ Spustit zálohu teď")),
+            Row::DryRun => action(tr!("▷ Only list what would be backed up", "▷ Jen vypsat, co by se zálohovalo")),
         });
 
         let title = format!(" lafe-backup · {} ", self.path.display());
@@ -826,9 +865,9 @@ impl App {
             }
         };
         let this_dir = if b.for_dest {
-            "● použít tuto složku jako cíl"
+            tr!("● use this folder as the destination", "● použít tuto složku jako cíl")
         } else {
-            "tato složka celá"
+            tr!("this whole folder", "tato složka celá")
         };
         let mut items = vec![Line::styled(
             format!("{}{this_dir}", mark(&b.dir)),
@@ -844,15 +883,15 @@ impl App {
         }));
         if let Some(err) = &b.error {
             items.push(Line::styled(
-                format!("nelze číst: {err}"),
+                trf!("cannot read: {err}", "nelze číst: {err}"),
                 Style::new().fg(Color::Red),
             ));
         }
 
         let what = if b.for_dest {
-            "Kam zálohovat"
+            tr!("Where to back up", "Kam zálohovat")
         } else {
-            "Co zálohovat"
+            tr!("What to back up", "Co zálohovat")
         };
         let title = format!(" {what} · {} ", b.dir.display());
         self.render_list(f, area, items, title, b.sel);
@@ -883,9 +922,9 @@ impl App {
                     // Run on the normal screen so the output stays in the scrollback.
                     ratatui::restore();
                     if let Err(e) = backup(&self.cfg, dry_run) {
-                        eprintln!("error: {e}");
+                        eprintln!("{}{e}", tr!("error: ", "chyba: "));
                     }
-                    println!("\nEnter pro návrat…");
+                    println!("\n{}", tr!("Press Enter to go back…", "Enter pro návrat…"));
                     io::stdin().read_line(&mut String::new())?;
                     *term = ratatui::init();
                     self.archives = archive_summary(&self.cfg);
@@ -908,5 +947,5 @@ pub fn run(path: PathBuf, cfg: Config) -> Result<(), String> {
     let mut term = ratatui::init();
     let result = app.event_loop(&mut term);
     ratatui::restore();
-    result.map_err(|e| format!("terminál: {e}"))
+    result.map_err(|e| trf!("terminal: {e}", "terminál: {e}"))
 }

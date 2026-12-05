@@ -23,7 +23,8 @@ on a mounted network drive) and prunes old archives as it goes.
   backup fails and writes nothing to the local disk
 - the archive is written as `.partial` and renamed only after it completes successfully
 
-The interface and its messages are in Czech.
+The interface and messages are in English. Czech is available too: set
+`LAFE_BACKUP_LANG=cs` (a Czech locale such as `LANG=cs_CZ.UTF-8` works as well).
 
 ## Installation
 
@@ -47,7 +48,7 @@ lafe-backup
 
 <p align="center"><img src="docs/tui.png" alt="The lafe-backup terminal menu: destination, archive name, retention, schedule, folders to back up, excluded names and actions" width="100%"></p>
 
-<sub>The real menu on the laferrari.eu server. The interface is in Czech: <i>Cíl</i> = destination, <i>Ponechat</i> = keep, <i>Četnost</i> = frequency, <i>Co zálohovat</i> = what to back up, <i>Vynechat</i> = exclude.</sub>
+<sub>The terminal menu with an example setup.</sub>
 
 | Key | Action |
 | --- | --- |
@@ -67,7 +68,7 @@ variable to use a different path).
 
 ## Automatic backups
 
-The frequency is set on the “Četnost” (frequency) row of the interactive UI –
+The frequency is set on the “Schedule” row of the interactive UI –
 `Enter` on it opens a picker (every 30 seconds, every 1–30 minutes, hourly, every 2–12 hours,
 daily, weekly, off),
 where `←` `→` change the hour and `Tab` the day of the week – or with the
