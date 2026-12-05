@@ -89,6 +89,37 @@ sudo loginctl enable-linger "$USER"   # once: so the timer runs even when you ar
 Any other systemd `OnCalendar` expression works too (`man systemd.time`). With
 more frequent backups, remember to raise `keep` – it counts archives, not days.
 
+## Telegram notifications
+
+`lafe-backup run` can report every backup to a Telegram chat:
+
+```
+✅ lafe-backup on myserver: backup OK
+done: /mnt/storage/backups/backup-homeserver-20261206-030512.tar.gz (55747 items, 1.4 GiB -> 374.8 MiB, 0 skipped)
+```
+
+or, when something goes wrong, `❌ … backup FAILED` with the error.
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and send it any message.
+2. Put the bot token in a file only you (or root) can read, as `TG_TOKEN=<token>`
+   or just the token itself:
+   ```sh
+   sudo install -m600 /dev/null /etc/lafe-backup/telegram.env
+   sudo nano /etc/lafe-backup/telegram.env
+   ```
+3. Find your chat ID (`https://api.telegram.org/bot<token>/getUpdates` lists it
+   after step 1) and turn notifications on:
+   ```sh
+   sudo lafe-backup telegram <chat_id> /etc/lafe-backup/telegram.env
+   sudo lafe-backup telegram test     # sends a test message
+   lafe-backup notify failure         # optional: report failures only
+   ```
+
+The token never goes into the config (which anyone may read) and is passed to
+`curl` on stdin, so it does not show up in the process list. A message that
+cannot be sent prints a warning but never fails the backup itself. Dry runs and
+backups started from the menu are not reported.
+
 ## Backing up system folders
 
 Folders only root can read (`/etc`, parts of `/opt`, …) are skipped with a
