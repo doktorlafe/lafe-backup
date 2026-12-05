@@ -37,6 +37,8 @@ Symlinky se ukládají jako symlinky (nenásledují se).";
 // units of other backup tools on the same machine.
 const SERVICE: &str = "lafe-backup-archiv.service";
 const TIMER: &str = "lafe-backup-archiv.timer";
+const LEGACY_SERVICE: &str = "lafe-backup.service";
+const LEGACY_TIMER: &str = "lafe-backup.timer";
 
 /// Units we generate carry this in their Description; anything else is never
 /// overwritten or removed.
@@ -598,6 +600,18 @@ fn set_schedule(input: &str) -> Result<String, String> {
     ensure_ours(&timer)?;
     ensure_ours(&dir.join(SERVICE))?;
     let io_err = |p: &Path, e: io::Error| format!("nelze zapsat {}: {e}", p.display());
+
+    // Older versions used `lafe-backup.{service,timer}`; drop those units so
+    // backups do not run twice. Units of other tools with that name stay.
+    let legacy_timer = dir.join(LEGACY_TIMER);
+    if is_our_unit(&legacy_timer) {
+        systemctl(&["disable", "--now", LEGACY_TIMER])?;
+        fs::remove_file(&legacy_timer).map_err(|e| io_err(&legacy_timer, e))?;
+    }
+    let legacy_service = dir.join(LEGACY_SERVICE);
+    if is_our_unit(&legacy_service) {
+        fs::remove_file(&legacy_service).map_err(|e| io_err(&legacy_service, e))?;
+    }
 
     // The system timer replaces the invoking user's own one.
     if let Some(inv) = invoker() {
