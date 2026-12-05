@@ -65,6 +65,25 @@ struct Stats {
     files: u64,
     bytes: u64,
     skipped: u64,
+    /// Permission-denied skips, counted per directory so a single unreadable
+    /// folder does not flood the output with one line per file.
+    denied: std::collections::BTreeMap<PathBuf, u64>,
+}
+
+impl Stats {
+    fn report_denied(&self) {
+        if self.denied.is_empty() {
+            return;
+        }
+        let total: u64 = self.denied.values().sum();
+        eprintln!("varování: {total} položek přeskočeno kvůli chybějícím právům:");
+        for (dir, n) in &self.denied {
+            eprintln!("  {} ({n})", dir.display());
+        }
+        if !is_root() {
+            eprintln!("  -> pro jejich zálohu spusť přes sudo, nebo je vyřaď: lafe-backup exclude <název>");
+        }
+    }
 }
 
 fn is_root() -> bool {
@@ -270,6 +289,16 @@ struct Walker<'a, W: Write> {
 }
 
 impl<W: Write> Walker<'_, W> {
+    fn skip_io(&mut self, path: &Path, err: &io::Error, is_dir: bool) {
+        if err.kind() == io::ErrorKind::PermissionDenied {
+            let key = if is_dir { path } else { path.parent().unwrap_or(path) };
+            *self.stats.denied.entry(key.to_path_buf()).or_default() += 1;
+            self.stats.skipped += 1;
+        } else {
+            self.skip(path, err);
+        }
+    }
+
     fn skip(&mut self, path: &Path, why: &dyn std::fmt::Display) {
         eprintln!("varování: přeskakuji {}: {why}", path.display());
         self.stats.skipped += 1;
@@ -288,7 +317,7 @@ impl<W: Write> Walker<'_, W> {
         let meta = match fs::symlink_metadata(path) {
             Ok(m) => m,
             Err(e) => {
-                self.skip(path, &e);
+                self.skip_io(path, &e, false);
                 return Ok(());
             }
         };
@@ -305,7 +334,7 @@ impl<W: Write> Walker<'_, W> {
                     .filter_map(|e| e.ok().map(|e| e.path()))
                     .collect::<Vec<_>>(),
                 Err(e) => {
-                    self.skip(path, &e);
+                    self.skip_io(path, &e, true);
                     return Ok(());
                 }
             };
@@ -322,7 +351,7 @@ impl<W: Write> Walker<'_, W> {
             let mut file = match File::open(path) {
                 Ok(f) => f,
                 Err(e) => {
-                    self.skip(path, &e);
+                    self.skip_io(path, &e, false);
                     return Ok(());
                 }
             };
@@ -368,6 +397,27 @@ fn existing_archives(cfg: &Config, dest: &Path) -> io::Result<Vec<PathBuf>> {
     }
     found.sort();
     Ok(found)
+}
+
+/// Leftovers of runs that were killed (reboot, OOM) before they could clean up.
+/// Only files older than a day are removed so a concurrent run is left alone.
+fn remove_stale_partials(cfg: &Config, dest: &Path) {
+    let prefix = format!("{}-", cfg.name);
+    let Ok(entries) = fs::read_dir(dest) else { return };
+    for path in entries.filter_map(|e| e.ok().map(|e| e.path())) {
+        let ours = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".tar.gz.partial"));
+        let old = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > 86_400);
+        if ours && old && fs::remove_file(&path).is_ok() {
+            println!("smazán nedokončený soubor {}", path.display());
+        }
+    }
 }
 
 fn prune(cfg: &Config, dest: &Path) -> io::Result<()> {
@@ -624,6 +674,7 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
             walker.add(src).map_err(|e| e.to_string())?;
         }
         let s = walker.stats;
+        s.report_denied();
         println!(
             "dry-run: {} položek, {}, přeskočeno {}",
             s.files,
@@ -634,6 +685,7 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
     }
 
     fs::create_dir_all(dest).map_err(|e| format!("nelze vytvořit {}: {e}", dest.display()))?;
+    remove_stale_partials(cfg, dest);
     let file_name = format!("{}-{}.tar.gz", cfg.name, timestamp(SystemTime::now()));
     let final_path = dest.join(&file_name);
     let partial_path = dest.join(format!("{file_name}.partial"));
@@ -668,6 +720,7 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
         return Err("nic nebylo zazálohováno (žádný zdroj není čitelný)".into());
     }
 
+    stats.report_denied();
     let size = fs::metadata(&final_path).map_or(0, |m| m.len());
     println!(
         "hotovo: {} ({} položek, {} -> {}, přeskočeno {})",
