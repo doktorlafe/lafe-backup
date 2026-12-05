@@ -45,6 +45,10 @@ Run it without arguments to open the interactive menu:
 lafe-backup
 ```
 
+<p align="center"><img src="docs/tui.png" alt="The lafe-backup terminal menu: destination, archive name, retention, schedule, folders to back up, excluded names and actions" width="100%"></p>
+
+<sub>The real menu on the laferrari.eu server. The interface is in Czech: <i>Cíl</i> = destination, <i>Ponechat</i> = keep, <i>Četnost</i> = frequency, <i>Co zálohovat</i> = what to back up, <i>Vynechat</i> = exclude.</sub>
+
 | Key | Action |
 | --- | --- |
 | `↑` `↓` / `j` `k` | move |
