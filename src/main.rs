@@ -33,8 +33,29 @@ Systémové složky: `sudo lafe-backup ...` pracuje se stejným nastavením a p�
 schedule pak zapne systémový timer, takže zálohy běží jako root.
 Symlinky se ukládají jako symlinky (nenásledují se).";
 
-const SERVICE: &str = "lafe-backup.service";
-const TIMER: &str = "lafe-backup.timer";
+// Deliberately not `lafe-backup.*`: that name is common enough to clash with
+// units of other backup tools on the same machine.
+const SERVICE: &str = "lafe-backup-archiv.service";
+const TIMER: &str = "lafe-backup-archiv.timer";
+
+/// Units we generate carry this in their Description; anything else is never
+/// overwritten or removed.
+fn is_our_unit(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|t| {
+        t.lines()
+            .any(|l| l.starts_with("Description=") && l.contains("lafe-backup"))
+    })
+}
+
+fn ensure_ours(path: &Path) -> Result<(), String> {
+    if path.exists() && !is_our_unit(path) {
+        return Err(format!(
+            "{} už existuje a nepatří lafe-backup, nepřepisuji ho",
+            path.display()
+        ));
+    }
+    Ok(())
+}
 const SYSTEM_UNITS: &str = "/etc/systemd/system";
 
 struct Config {
@@ -516,6 +537,8 @@ fn set_schedule(input: &str) -> Result<String, String> {
     }
     let dir = unit_dir()?;
     let timer = dir.join(TIMER);
+    ensure_ours(&timer)?;
+    ensure_ours(&dir.join(SERVICE))?;
     let io_err = |p: &Path, e: io::Error| format!("nelze zapsat {}: {e}", p.display());
 
     // The system timer replaces the invoking user's own one.

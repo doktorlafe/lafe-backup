@@ -54,7 +54,7 @@ The frequency is set on the “Četnost” (frequency) row of the interactive UI
 daily, weekly, off),
 where `←` `→` change the hour and `Tab` the day of the week – or with the
 `schedule` command, which generates and enables a systemd user timer
-(`~/.config/systemd/user/lafe-backup.{service,timer}`):
+(`~/.config/systemd/user/lafe-backup-archiv.{service,timer}`):
 
 ```sh
 lafe-backup schedule daily 03:00   # every day at 03:00
