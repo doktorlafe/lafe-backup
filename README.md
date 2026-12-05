@@ -44,8 +44,9 @@ lafe-backup
 | `r` | run a backup |
 | `q` | quit |
 
-Settings are stored in `~/.config/lafe-backup/config` (set the
-`LAFE_BACKUP_CONFIG` variable to use a different path).
+Settings are stored in `~/.config/lafe-backup/config`, or in
+`/etc/lafe-backup/config` once that exists (set the `LAFE_BACKUP_CONFIG`
+variable to use a different path).
 
 ## Automatic backups
 
@@ -91,6 +92,11 @@ The root timer runs `/usr/local/bin/lafe-backup`, which only root can modify;
 `schedule` refuses to set up a root timer for a binary a normal user could
 replace. After every update run `sh install.sh --system` again, otherwise the
 timer keeps running the old version.
+
+Scheduling through `sudo` also copies the settings to `/etc/lafe-backup/config`
+(owned by root). From then on that file is used by everyone, and changes need
+`sudo` (`sudo lafe-backup add …`), so a normal user cannot make root archive
+arbitrary files or write them elsewhere.
 
 ## Restoring
 

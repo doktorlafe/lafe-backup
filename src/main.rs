@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, IsTerminal, Write};
-use std::os::unix::fs::{chown, MetadataExt};
+use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -150,11 +150,40 @@ fn config_home() -> Result<PathBuf, String> {
     Ok(PathBuf::from(env::var_os("HOME").ok_or("není nastaveno HOME")?).join(".config"))
 }
 
+/// Config shared by everyone once it exists. Only root may change it, which is
+/// what a root timer needs: otherwise a normal user could make root archive
+/// any file and store it anywhere.
+const SYSTEM_CONFIG: &str = "/etc/lafe-backup/config";
+
 fn config_path() -> Result<PathBuf, String> {
     if let Some(p) = env::var_os("LAFE_BACKUP_CONFIG") {
         return Ok(PathBuf::from(p));
     }
+    if Path::new(SYSTEM_CONFIG).exists() {
+        return Ok(PathBuf::from(SYSTEM_CONFIG));
+    }
     Ok(config_home()?.join("lafe-backup").join("config"))
+}
+
+/// The root timer gets its own root-owned copy of the config in use.
+fn system_config() -> Result<PathBuf, String> {
+    let target = Path::new(SYSTEM_CONFIG);
+    let current = config_path()?;
+    if current != target {
+        let text = fs::read_to_string(&current)
+            .map_err(|e| format!("nelze číst {}: {e}", current.display()))?;
+        let dir = target.parent().unwrap_or(Path::new("/"));
+        let write = || -> io::Result<()> {
+            fs::create_dir_all(dir)?;
+            fs::write(target, text)?;
+            chown(dir, Some(0), Some(0))?;
+            chown(target, Some(0), Some(0))?;
+            fs::set_permissions(target, fs::Permissions::from_mode(0o644))
+        };
+        write().map_err(|e| format!("nelze zapsat {SYSTEM_CONFIG}: {e}"))?;
+        println!("nastavení zkopírováno do {SYSTEM_CONFIG} (dál se mění přes sudo)");
+    }
+    Ok(target.to_path_buf())
 }
 
 fn parse_keep(v: &str) -> Result<usize, String> {
@@ -227,7 +256,13 @@ fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
         }
         Ok(())
     };
-    write().map_err(|e| format!("nelze zapsat {}: {e}", path.display()))
+    write().map_err(|e| {
+        let hint = match path.starts_with("/etc") && !is_root() {
+            true => " (nastavení v /etc se mění přes sudo)",
+            false => "",
+        };
+        format!("nelze zapsat {}: {e}{hint}", path.display())
+    })
 }
 
 /// Absolute path without `.` components or a trailing slash; symlinks are kept.
@@ -591,7 +626,7 @@ fn set_schedule(input: &str) -> Result<String, String> {
         }
         // Root has no config of its own, so the unit names the one in use.
         let config = match is_root() {
-            true => format!("Environment=\"LAFE_BACKUP_CONFIG={}\"\n", config_path()?.display()),
+            true => format!("Environment=\"LAFE_BACKUP_CONFIG={}\"\n", system_config()?.display()),
             false => String::new(),
         };
         let unit = format!(
