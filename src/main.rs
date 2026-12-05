@@ -89,21 +89,42 @@ struct Stats {
     /// Permission-denied skips, counted per directory so a single unreadable
     /// folder does not flood the output with one line per file.
     denied: std::collections::BTreeMap<PathBuf, u64>,
+    /// Sockets, FIFOs and device nodes, counted per directory like `denied`.
+    special: std::collections::BTreeMap<PathBuf, u64>,
 }
 
 impl Stats {
     fn report_denied(&self) {
-        if self.denied.is_empty() {
-            return;
-        }
-        let total: u64 = self.denied.values().sum();
-        eprintln!("varování: {total} položek přeskočeno kvůli chybějícím právům:");
-        for (dir, n) in &self.denied {
-            eprintln!("  {} ({n})", dir.display());
-        }
-        if !is_root() {
-            eprintln!("  -> pro jejich zálohu spusť přes sudo, nebo je vyřaď: lafe-backup exclude <název>");
-        }
+        report_group(
+            &self.denied,
+            "kvůli chybějícím právům",
+            (!is_root()).then_some(
+                "pro jejich zálohu spusť přes sudo, nebo je vyřaď: lafe-backup exclude <název>",
+            ),
+        );
+        report_group(
+            &self.special,
+            "– sockety, roury a zařízení (do archivu se neukládají)",
+            None,
+        );
+    }
+}
+
+fn report_group(
+    group: &std::collections::BTreeMap<PathBuf, u64>,
+    what: &str,
+    hint: Option<&str>,
+) {
+    if group.is_empty() {
+        return;
+    }
+    let total: u64 = group.values().sum();
+    eprintln!("varování: {total} položek přeskočeno {what}:");
+    for (dir, n) in group {
+        eprintln!("  {} ({n})", dir.display());
+    }
+    if let Some(hint) = hint {
+        eprintln!("  -> {hint}");
     }
 }
 
@@ -424,7 +445,9 @@ impl<W: Write> Walker<'_, W> {
             }
             self.stats.files += 1;
         } else {
-            self.skip(path, &"není soubor, složka ani symlink");
+            let dir = path.parent().unwrap_or(path).to_path_buf();
+            *self.stats.special.entry(dir).or_default() += 1;
+            self.stats.skipped += 1;
         }
         Ok(())
     }
