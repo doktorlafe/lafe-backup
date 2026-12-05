@@ -28,11 +28,17 @@ The interface and messages are in English. Czech is available too: set
 
 ## Installation
 
-Requires [Rust](https://rustup.rs) and a C linker (`gcc`).
+Requires [Rust](https://rustup.rs) and a C linker (`gcc`). On Debian/Ubuntu:
 
 ```sh
 sudo apt update
-sudo apt install -y build-essential
+sudo apt install -y build-essential                              # gcc and the C linker
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust
+```
+
+Then clone and install:
+
+```sh
 git clone https://github.com/doktorlafe/lafe-backup
 cd lafe-backup
 sh install.sh
