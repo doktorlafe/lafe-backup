@@ -153,6 +153,10 @@ lafe-backup show | list          print the current settings
 lafe-backup run [--dry-run]      run a backup (--dry-run only lists what would be backed up)
 ```
 
+## Plans
+
+What is coming next: [PLANS.md](PLANS.md) (Telegram notifications).
+
 ## License
 
 [MIT](LICENSE)
