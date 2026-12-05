@@ -54,10 +54,6 @@ Usage:
   lafe-backup name <name>          archive prefix -> <name>-YYYYMMDD-HHMMSS.tar.gz
   lafe-backup schedule <when>      how often to back up: daily 03:00, 6h, 5m, 30s, hourly,
                                    Mon 02:30, weekly, off (or any systemd OnCalendar)
-  lafe-backup telegram <chat> <file>  report every run to a Telegram chat; the file
-                                   holds the bot token (keep it chmod 600)
-  lafe-backup telegram test | off  send a test message | stop reporting
-  lafe-backup notify always|failure  report every run or only failures
   lafe-backup show | list          print the current settings
   lafe-backup run [--dry-run]      run a backup (--dry-run only lists what would be backed up)
 
@@ -82,10 +78,6 @@ Použití:
   lafe-backup name <jméno>         prefix archivu -> <jméno>-RRRRMMDD-HHMMSS.tar.gz
   lafe-backup schedule <kdy>       jak často zálohovat: daily 03:00, 6h, 5m, 30s, hourly,
                                    Mon 02:30, weekly, off (nebo systemd OnCalendar)
-  lafe-backup telegram <chat> <soubor>  hlásit každý běh do chatu na Telegramu; soubor
-                                   obsahuje token bota (drž ho chmod 600)
-  lafe-backup telegram test | off  poslat zkušební zprávu | přestat hlásit
-  lafe-backup notify always|failure  hlásit každý běh, nebo jen chyby
   lafe-backup show | list          vypsat aktuální nastavení
   lafe-backup run [--dry-run]      provést zálohu (--dry-run jen vypíše, co by se zálohovalo)
 
@@ -130,12 +122,6 @@ struct Config {
     excludes: Vec<String>,
     /// Set automatically by `dest` when the destination lives on a mounted filesystem.
     require_mount: Option<PathBuf>,
-    /// Telegram chat that gets a message after `run`.
-    telegram_chat: Option<String>,
-    /// File holding the bot token; kept out of the config, which anyone may read.
-    telegram_token_file: Option<PathBuf>,
-    /// Only report failed backups.
-    notify_failures_only: bool,
 }
 
 impl Default for Config {
@@ -147,9 +133,6 @@ impl Default for Config {
             keep: 14,
             excludes: Vec::new(),
             require_mount: None,
-            telegram_chat: None,
-            telegram_token_file: None,
-            notify_failures_only: false,
         }
     }
 }
@@ -316,9 +299,6 @@ fn load_config(path: &Path) -> Result<Config, String> {
             "keep" => cfg.keep = parse_keep(value).map_err(|e| bad(&e))?,
             "exclude" => cfg.excludes.push(value.to_string()),
             "require_mount" => cfg.require_mount = Some(PathBuf::from(value)),
-            "telegram_chat" => cfg.telegram_chat = Some(value.to_string()),
-            "telegram_token_file" => cfg.telegram_token_file = Some(PathBuf::from(value)),
-            "notify" => cfg.notify_failures_only = parse_notify(value).map_err(|e| bad(&e))?,
             _ => return Err(bad(&trf!("unknown key {key:?}", "neznámý klíč {key:?}"))),
         }
     }
@@ -340,15 +320,6 @@ fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
     }
     for ex in &cfg.excludes {
         text += &format!("exclude={ex}\n");
-    }
-    if let Some(chat) = &cfg.telegram_chat {
-        text += &format!("telegram_chat={chat}\n");
-    }
-    if let Some(file) = &cfg.telegram_token_file {
-        text += &format!("telegram_token_file={}\n", file.display());
-    }
-    if cfg.notify_failures_only {
-        text += "notify=failure\n";
     }
     let write = || -> io::Result<()> {
         let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
@@ -833,14 +804,6 @@ fn show(path: &Path, cfg: &Config) {
     if !cfg.excludes.is_empty() {
         println!("{}{}", label("Exclude", "Vynechat"), cfg.excludes.join(", "));
     }
-    let telegram = match (&cfg.telegram_chat, &cfg.telegram_token_file) {
-        (Some(chat), Some(_)) if cfg.notify_failures_only => {
-            trf!("chat {chat}, failures only", "chat {chat}, jen chyby")
-        }
-        (Some(chat), Some(_)) => trf!("chat {chat}, every run", "chat {chat}, každý běh"),
-        _ => tr!("off", "vypnuto").to_string(),
-    };
-    println!("{}{telegram}", label("Telegram", "Telegram"));
     println!("{}", tr!("Sources:", "Zdroje:"));
     for src in &cfg.sources {
         let missing = fs::symlink_metadata(src).is_err();
@@ -852,7 +815,7 @@ fn show(path: &Path, cfg: &Config) {
     }
 }
 
-fn backup(cfg: &Config, dry_run: bool) -> Result<String, String> {
+fn backup(cfg: &Config, dry_run: bool) -> Result<(), String> {
     let dest = cfg
         .dest
         .as_deref()
@@ -881,15 +844,17 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<String, String> {
         }
         let s = walker.stats;
         s.report_denied();
-        let summary = trf!(
-            "dry run: {} items, {}, {} skipped",
-            "dry-run: {} položek, {}, přeskočeno {}",
-            s.files,
-            human(s.bytes),
-            s.skipped
+        println!(
+            "{}",
+            trf!(
+                "dry run: {} items, {}, {} skipped",
+                "dry-run: {} položek, {}, přeskočeno {}",
+                s.files,
+                human(s.bytes),
+                s.skipped
+            )
         );
-        println!("{summary}");
-        return Ok(summary);
+        return Ok(());
     }
 
     fs::create_dir_all(dest).map_err(|e| trf!("cannot create {}: {e}", "nelze vytvořit {}: {e}", dest.display()))?;
@@ -930,101 +895,20 @@ fn backup(cfg: &Config, dry_run: bool) -> Result<String, String> {
 
     stats.report_denied();
     let size = fs::metadata(&final_path).map_or(0, |m| m.len());
-    let summary = trf!(
-        "done: {} ({} items, {} -> {}, {} skipped)",
-        "hotovo: {} ({} položek, {} -> {}, přeskočeno {})",
-        final_path.display(),
-        stats.files,
-        human(stats.bytes),
-        human(size),
-        stats.skipped
-    );
-    println!("{summary}");
-
-    prune(cfg, dest).map_err(|e| trf!("deleting old backups failed: {e}", "mazání starých záloh selhalo: {e}"))?;
-    Ok(summary)
-}
-
-fn parse_notify(v: &str) -> Result<bool, String> {
-    match v {
-        "always" => Ok(false),
-        "failure" => Ok(true),
-        _ => Err(trf!("notify must be always or failure, not {v:?}", "notify musí být always nebo failure, ne {v:?}")),
-    }
-}
-
-fn hostname() -> String {
-    fs::read_to_string("/proc/sys/kernel/hostname").map_or_else(|_| "?".into(), |h| h.trim().to_string())
-}
-
-/// Sends `text` through the Telegram Bot API with curl. The token goes to curl
-/// on stdin so it never shows up in the process list.
-fn telegram_send(cfg: &Config, text: &str) -> Result<(), String> {
-    let (Some(chat), Some(file)) = (&cfg.telegram_chat, &cfg.telegram_token_file) else {
-        return Err(tr!(
-            "Telegram is not set up (lafe-backup telegram <chat_id> <token_file>)",
-            "Telegram není nastavený (lafe-backup telegram <chat_id> <soubor_s_tokenem>)"
+    println!(
+        "{}",
+        trf!(
+            "done: {} ({} items, {} -> {}, {} skipped)",
+            "hotovo: {} ({} položek, {} -> {}, přeskočeno {})",
+            final_path.display(),
+            stats.files,
+            human(stats.bytes),
+            human(size),
+            stats.skipped
         )
-        .into());
-    };
-    let meta = fs::metadata(file).map_err(|e| trf!("cannot read {}: {e}", "nelze číst {}: {e}", file.display()))?;
-    if meta.mode() & 0o077 != 0 {
-        eprintln!(
-            "{}",
-            trf!(
-                "warning: {} is readable by other users, run: chmod 600 {}",
-                "varování: {} mohou číst i ostatní uživatelé, spusť: chmod 600 {}",
-                file.display(),
-                file.display()
-            )
-        );
-    }
-    let token = fs::read_to_string(file)
-        .map_err(|e| trf!("cannot read {}: {e}", "nelze číst {}: {e}", file.display()))?;
-    let token = token.trim().trim_start_matches("TG_TOKEN=").trim();
-    if token.is_empty() || token.contains(['"', '\n', '\\']) {
-        return Err(trf!("{} does not contain a valid bot token", "{} neobsahuje platný token bota", file.display()));
-    }
-    let mut child = Command::new("curl")
-        .args(["-sS", "--max-time", "20", "-K", "-"])
-        .args(["--data-urlencode", &format!("chat_id={chat}")])
-        .args(["--data-urlencode", &format!("text={text}")])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| trf!("cannot run curl: {e}", "nelze spustit curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "url = \"https://api.telegram.org/bot{token}/sendMessage\"");
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let body = String::from_utf8_lossy(&out.stdout);
-    if out.status.success() && body.contains("\"ok\":true") {
-        return Ok(());
-    }
-    // Telegram's own description, never the URL (it contains the token).
-    let why = body
-        .split("\"description\":\"")
-        .nth(1)
-        .and_then(|d| d.split('"').next())
-        .map(str::to_string)
-        .unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().replace(token, "***"));
-    Err(trf!("Telegram message not sent: {why}", "zpráva na Telegram neodešla: {why}"))
-}
+    );
 
-/// Reports a finished `run`; a failed message never changes the backup result.
-fn notify(cfg: &Config, result: &Result<String, String>) {
-    if cfg.telegram_chat.is_none() || (result.is_ok() && cfg.notify_failures_only) {
-        return;
-    }
-    let host = hostname();
-    let text = match result {
-        Ok(summary) => trf!("✅ lafe-backup on {host}: backup OK\n{summary}", "✅ lafe-backup na {host}: záloha OK\n{summary}"),
-        Err(e) => trf!("❌ lafe-backup on {host}: backup FAILED\n{e}", "❌ lafe-backup na {host}: záloha SELHALA\n{e}"),
-    };
-    if let Err(e) = telegram_send(cfg, &text) {
-        eprintln!("{}{e}", tr!("warning: ", "varování: "));
-    }
+    prune(cfg, dest).map_err(|e| trf!("deleting old backups failed: {e}", "mazání starých záloh selhalo: {e}"))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -1128,44 +1012,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 [flag] if flag == "--dry-run" => true,
                 _ => return Err(tr!("run only accepts --dry-run", "run přijímá jen volbu --dry-run").into()),
             };
-            let result = backup(&cfg, dry_run);
-            if !dry_run {
-                notify(&cfg, &result);
-            }
-            return result.map(|_| ());
+            return backup(&cfg, dry_run);
         }
-        "telegram" => match rest {
-            [off] if off == "off" => {
-                cfg.telegram_chat = None;
-                cfg.telegram_token_file = None;
-                println!("{}", tr!("Telegram messages turned off", "zprávy na Telegram vypnuty"));
-            }
-            [test] if test == "test" => {
-                let text = trf!(
-                    "🔔 lafe-backup on {}: test message, Telegram works",
-                    "🔔 lafe-backup na {}: zkušební zpráva, Telegram funguje",
-                    hostname()
-                );
-                telegram_send(&cfg, &text)?;
-                println!("{}", tr!("test message sent", "zkušební zpráva odeslána"));
-                return Ok(());
-            }
-            [chat, file] => {
-                let file = absolute(file)?;
-                fs::metadata(&file).map_err(|e| trf!("cannot read {}: {e}", "nelze číst {}: {e}", file.display()))?;
-                cfg.telegram_chat = Some(chat.clone());
-                cfg.telegram_token_file = Some(file);
-                println!("{}", trf!("Telegram: chat {chat} (try it: lafe-backup telegram test)", "Telegram: chat {chat} (vyzkoušej: lafe-backup telegram test)"));
-            }
-            _ => {
-                return Err(tr!(
-                    "usage: lafe-backup telegram <chat_id> <token_file> | test | off",
-                    "použití: lafe-backup telegram <chat_id> <soubor_s_tokenem> | test | off"
-                )
-                .into())
-            }
-        },
-        "notify" => cfg.notify_failures_only = parse_notify(one_arg()?)?,
         other => return Err(trf!("unknown command: {other} (see lafe-backup --help)", "neznámý příkaz: {other} (viz lafe-backup --help)")),
     }
     save_config(&path, &cfg)
