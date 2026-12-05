@@ -574,8 +574,21 @@ fn set_schedule(input: &str) -> Result<String, String> {
     let next = next_elapse(&expr)?;
     fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
     let service = dir.join(SERVICE);
-    if !service.exists() {
+    // Rewritten every time so the unit follows the binary that scheduled it.
+    {
         let exe = env::current_exe().map_err(|e| format!("nelze zjistit cestu k programu: {e}"))?;
+        // A root timer must not run a binary that a normal user can replace.
+        if is_root() {
+            let writable_by_others = exe.ancestors().any(|p| {
+                fs::metadata(p).map_or(true, |m| m.uid() != 0 || m.mode() & 0o022 != 0)
+            });
+            if writable_by_others {
+                return Err(format!(
+                    "{} nepatří rootovi; nainstalujte kopii přes 'sh install.sh --system'",
+                    exe.display()
+                ));
+            }
+        }
         // Root has no config of its own, so the unit names the one in use.
         let config = match is_root() {
             true => format!("Environment=\"LAFE_BACKUP_CONFIG={}\"\n", config_path()?.display()),

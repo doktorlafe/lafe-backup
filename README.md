@@ -73,11 +73,11 @@ more frequent backups, remember to raise `keep` – it counts archives, not days
 ## Backing up system folders
 
 Folders only root can read (`/etc`, parts of `/opt`, …) are skipped with a
-warning when the backup runs as a normal user. To include them, install with a
-link that `sudo` can find and schedule the backup through `sudo`:
+warning when the backup runs as a normal user. To include them, install a
+root-owned copy that `sudo` can find and schedule the backup through `sudo`:
 
 ```sh
-sh install.sh --system             # also links /usr/local/bin/lafe-backup
+sh install.sh --system             # also installs a root-owned copy to /usr/local/bin
 sudo lafe-backup schedule hourly   # system timer, backups run as root
 ```
 
@@ -86,6 +86,11 @@ user who called `sudo`). Scheduling through `sudo` replaces the user timer with
 a system one in `/etc/systemd/system`; from then on the frequency is changed
 with `sudo` too. Such archives contain everything root can read, so keep the
 destination private.
+
+The root timer runs `/usr/local/bin/lafe-backup`, which only root can modify;
+`schedule` refuses to set up a root timer for a binary a normal user could
+replace. After every update run `sh install.sh --system` again, otherwise the
+timer keeps running the old version.
 
 ## Restoring
 
