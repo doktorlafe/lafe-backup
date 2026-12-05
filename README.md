@@ -31,6 +31,10 @@ The interface and messages are in English. Czech is available too: set
 Requires [Rust](https://rustup.rs) and a C linker (`gcc`).
 
 ```sh
+sudo apt update
+sudo apt install -y build-essential
+git clone https://github.com/doktorlafe/lafe-backup
+cd lafe-backup
 sh install.sh
 ```
 
