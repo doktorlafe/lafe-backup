@@ -9,6 +9,7 @@
   <a href="https://www.rust-lang.org"><img alt="Written in Rust" src="https://img.shields.io/badge/Rust-written_in-E8ECE4?style=for-the-badge&logo=rust&logoColor=13303A&labelColor=E8ECE4&color=13303A"></a>
   <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-13303A?style=for-the-badge&logo=linux&logoColor=white">
   <img alt="Scheduled by systemd" src="https://img.shields.io/badge/scheduled_by-systemd-13303A?style=for-the-badge">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-13303A?style=for-the-badge"></a>
   <a href="https://github.com/doktorlafe/lafe-backup/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/doktorlafe/lafe-backup?style=for-the-badge&color=13303A"></a>
 </p>
 
@@ -136,3 +137,7 @@ lafe-backup schedule <when>      how often to back up (see Automatic backups)
 lafe-backup show | list          print the current settings
 lafe-backup run [--dry-run]      run a backup (--dry-run only lists what would be backed up)
 ```
+
+## License
+
+[MIT](LICENSE)
